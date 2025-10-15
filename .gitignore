@@ -110,3 +110,8 @@ ENV/
 
 # Cython debug symbols
 cython_debug/
+app.db
+exports/*.csv
+exports/*.json
+reports/*.csv
+reports/*.json
