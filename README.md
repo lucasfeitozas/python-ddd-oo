@@ -211,6 +211,43 @@ rentals (
 )
 ```
 
+## 📝 EventLog Central
+
+O projeto inclui um serviço central de EventLog para coletar todas as ocorrências relevantes do sistema. Isso permite:
+
+- Filtrar e elaborar históricos para auditoria futura.
+- Centralizar metadados recorrentes (datas, usuário responsável, ação, mudanças) e enxugar as classes de domínio.
+
+### Entidade e Modelo
+
+- `EventLog` (Domínio): `source`, `action`, `entity_type`, `entity_id`, `actor_user_id`, `description`, `changes`, `metadata`, `request_id`, `created_at`.
+- `event_logs` (SQLAlchemy): tabela com índices em `source`, `action`, `entity_type`, `entity_id`, `actor_user_id`, `request_id`.
+
+### API
+
+- `GET /eventlogs` — Lista eventos com filtros:
+  - Query params: `entity_type`, `entity_id`, `action`, `actor_user_id`, `source`, `from_datetime`, `to_datetime`, `limit`, `offset`.
+
+Exemplo:
+
+```http
+GET /eventlogs?action=update&entity_type=User&limit=50
+```
+
+### Integração nos Casos de Uso
+
+`UserUseCases` agora registra eventos automaticamente (criação, atualização, mudança de status, login e alteração de senha). A injeção é opcional e feita via `EventLogDomainService`, sem impactar testes existentes.
+
+### Como criar a tabela
+
+Se você não utiliza Alembic, rode:
+
+```bash
+python create_tables.py
+```
+
+Com Alembic, gere e aplique uma migration compatível com o `EventLogModel`.
+
 ## 🔧 Configuração
 
 ### Variáveis de Ambiente

@@ -11,7 +11,8 @@ class UserDomainService:
     
     def __init__(self, user_repository: UserRepository):
         self.user_repository = user_repository
-        self.pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+        # Usa PBKDF2-SHA256 para evitar limitações do bcrypt e garantir compatibilidade
+        self.pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
     
     async def create_user(self, name: str, email: Email, cpf: CPF, phone: Phone,
                          address: Address, password: str) -> User:

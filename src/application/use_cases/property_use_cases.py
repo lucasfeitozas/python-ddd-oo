@@ -6,13 +6,16 @@ from ...application.dto.property_dto import (
 )
 from ...domain.value_objects.common import Money, Address
 from datetime import datetime
+from ...domain.services.event_log_service import EventLogDomainService
+from ...domain.entities.event_log import EventAction
 
 
 class PropertyUseCases:
     """Casos de uso para imóveis"""
     
-    def __init__(self, property_repository: PropertyRepository):
+    def __init__(self, property_repository: PropertyRepository, event_log: Optional[EventLogDomainService] = None):
         self.property_repository = property_repository
+        self.event_log = event_log
     
     async def create_property(self, property_data: CreatePropertyDTO) -> PropertyResponseDTO:
         """Cria um novo imóvel"""
@@ -52,6 +55,22 @@ class PropertyUseCases:
         # Salva no repositório
         saved_property = await self.property_repository.save(property)
         
+        # Log de evento
+        if self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.CREATE,
+                entity_type="property",
+                entity_id=saved_property.id,
+                actor_user_id=saved_property.owner_id,
+                description="Property created",
+                changes=None,
+                metadata={
+                    "title": saved_property.title,
+                    "city": saved_property.address.city,
+                },
+            )
+        
         return self._entity_to_dto(saved_property)
     
     async def update_property(self, property_id: str, property_data: UpdatePropertyDTO) -> Optional[PropertyResponseDTO]:
@@ -61,23 +80,31 @@ class PropertyUseCases:
             return None
         
         # Atualiza apenas os campos fornecidos
+        changes = {}
         if property_data.title is not None:
             property.title = property_data.title
+            changes["title"] = property_data.title
         
         if property_data.description is not None:
             property.description = property_data.description
+            changes["description"] = property_data.description
         
         if property_data.rent_price_amount is not None:
             property.rent_price = Money(
                 value=property_data.rent_price_amount,
                 currency=property_data.rent_price_currency or property.rent_price.currency
             )
+            changes["rent_price_amount"] = property_data.rent_price_amount
+            if property_data.rent_price_currency is not None:
+                changes["rent_price_currency"] = property_data.rent_price_currency
         
         if property_data.amenities is not None:
             property.amenities = property_data.amenities
+            changes["amenities"] = property_data.amenities
         
         if property_data.images is not None:
             property.images = property_data.images
+            changes["images"] = property_data.images
         
         # Atualiza endereço se fornecido
         if any([property_data.street, property_data.number, property_data.complement,
@@ -92,10 +119,40 @@ class PropertyUseCases:
                 state=property_data.state or property.address.state,
                 zip_code=property_data.zip_code or property.address.zip_code
             )
+            addr_changes = {}
+            if property_data.street is not None:
+                addr_changes["street"] = property_data.street
+            if property_data.number is not None:
+                addr_changes["number"] = property_data.number
+            if property_data.complement is not None:
+                addr_changes["complement"] = property_data.complement
+            if property_data.neighborhood is not None:
+                addr_changes["neighborhood"] = property_data.neighborhood
+            if property_data.city is not None:
+                addr_changes["city"] = property_data.city
+            if property_data.state is not None:
+                addr_changes["state"] = property_data.state
+            if property_data.zip_code is not None:
+                addr_changes["zip_code"] = property_data.zip_code
+            if addr_changes:
+                changes["address"] = addr_changes
         
         property.updated_at = datetime.utcnow()
         
         updated_property = await self.property_repository.save(property)
+        
+        # Log de evento
+        if self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.UPDATE,
+                entity_type="property",
+                entity_id=property.id,
+                actor_user_id=property.owner_id,
+                description="Property updated",
+                changes=changes or None,
+                metadata=None,
+            )
         return self._entity_to_dto(updated_property)
     
     async def get_property_by_id(self, property_id: str) -> Optional[PropertyResponseDTO]:
@@ -137,6 +194,19 @@ class PropertyUseCases:
         
         property.update_status(new_status)
         updated_property = await self.property_repository.save(property)
+        
+        # Log de evento
+        if self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.UPDATE,
+                entity_type="property",
+                entity_id=property.id,
+                actor_user_id=property.owner_id,
+                description=f"Property status changed to {new_status.name}",
+                changes={"status": new_status.name},
+                metadata=None,
+            )
         return self._entity_to_dto(updated_property)
     
     async def set_property_as_rented(self, property_id: str) -> Optional[PropertyResponseDTO]:
@@ -153,7 +223,21 @@ class PropertyUseCases:
     
     async def delete_property(self, property_id: str) -> bool:
         """Remove um imóvel"""
-        return await self.property_repository.delete(property_id)
+        # Busca para coletar informações para o log
+        property = await self.property_repository.find_by_id(property_id)
+        success = await self.property_repository.delete(property_id)
+        if success and property and self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.DELETE,
+                entity_type="property",
+                entity_id=property_id,
+                actor_user_id=property.owner_id,
+                description="Property deleted",
+                changes=None,
+                metadata={"title": property.title},
+            )
+        return success
     
     def _entity_to_dto(self, property: Property) -> PropertyResponseDTO:
         """Converte entidade Property para DTO de resposta"""

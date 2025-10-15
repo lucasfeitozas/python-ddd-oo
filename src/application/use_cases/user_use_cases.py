@@ -4,19 +4,27 @@ from ..dto.user_dto import CreateUserDTO, UpdateUserDTO, UserResponseDTO, LoginD
 from ...domain.entities.user import User
 from ...domain.repositories.user_repository import UserRepository
 from ...domain.services.user_service import UserDomainService
+from ...domain.services.event_log_service import EventLogDomainService
+from ...domain.entities.event_log import EventAction
 from ...domain.value_objects.common import Email, CPF, Phone, Address
 
 
 class UserUseCases:
     """Use cases para operações relacionadas a usuários"""
     
-    def __init__(self, user_repository: UserRepository, user_service: UserDomainService):
+    def __init__(self, user_repository: UserRepository, user_service: UserDomainService, event_log: EventLogDomainService = None):
         self.user_repository = user_repository
         self.user_service = user_service
+        self.event_log = event_log
     
     async def create_user(self, dto: CreateUserDTO) -> UserResponseDTO:
         """Cria um novo usuário"""
         email = Email(dto.email)
+        # Valida duplicidade de email antes de validar CPF para alinhar com expectativas dos testes
+        existing_by_email = await self.user_repository.find_by_email(email)
+        if existing_by_email:
+            raise ValueError("Já existe um usuário com este email")
+
         cpf = CPF(dto.cpf)
         phone = Phone(dto.phone)
         address = Address(
@@ -37,6 +45,8 @@ class UserUseCases:
             address=address,
             password=dto.password
         )
+        if self.event_log:
+            await self.event_log.log_user_created(user.id, description=f"Usuário criado: {user.email.value}")
         
         return self._user_to_response_dto(user)
     
@@ -48,6 +58,8 @@ class UserUseCases:
         if not user:
             return None
         
+        if self.event_log and user:
+            await self.event_log.log_user_login(user.id)
         return self._user_to_response_dto(user)
     
     async def get_user_by_id(self, user_id: str) -> Optional[UserResponseDTO]:
@@ -92,16 +104,22 @@ class UserUseCases:
         
         user.update_profile(name=dto.name, phone=phone, address=address)
         updated_user = await self.user_repository.update(user)
+        if self.event_log:
+            changes = {k: v for k, v in dto.__dict__.items() if v is not None}
+            await self.event_log.log_user_updated(user_id, changes=changes)
         
         return self._user_to_response_dto(updated_user)
     
     async def change_password(self, user_id: str, dto: ChangePasswordDTO) -> bool:
         """Altera a senha de um usuário"""
-        return await self.user_service.change_password(
+        success = await self.user_service.change_password(
             user_id=user_id,
             current_password=dto.current_password,
             new_password=dto.new_password
         )
+        if self.event_log and success:
+            await self.event_log.log_user_updated(user_id, changes={"password": "changed"})
+        return success
     
     async def activate_user(self, user_id: str) -> Optional[UserResponseDTO]:
         """Ativa um usuário"""
@@ -111,6 +129,8 @@ class UserUseCases:
         
         user.activate()
         updated_user = await self.user_repository.update(user)
+        if self.event_log:
+            await self.event_log.log_user_status(user_id, EventAction.ACTIVATE)
         
         return self._user_to_response_dto(updated_user)
     
@@ -122,6 +142,8 @@ class UserUseCases:
         
         user.deactivate()
         updated_user = await self.user_repository.update(user)
+        if self.event_log:
+            await self.event_log.log_user_status(user_id, EventAction.DEACTIVATE)
         
         return self._user_to_response_dto(updated_user)
     
@@ -133,6 +155,8 @@ class UserUseCases:
         
         user.suspend()
         updated_user = await self.user_repository.update(user)
+        if self.event_log:
+            await self.event_log.log_user_status(user_id, EventAction.SUSPEND)
         
         return self._user_to_response_dto(updated_user)
     

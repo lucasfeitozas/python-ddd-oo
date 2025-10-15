@@ -99,3 +99,24 @@ class RentalModel(Base):
     
     created_at = Column(DateTime, default=func.now(), nullable=False)
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class EventLogModel(Base):
+    """Modelo SQLAlchemy para logs de eventos"""
+    __tablename__ = "event_logs"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    # Metadados principais
+    source = Column(String(100), nullable=False, index=True)
+    action = Column(String(50), nullable=False, index=True)
+    entity_type = Column(String(100), nullable=True, index=True)
+    entity_id = Column(String, nullable=True, index=True)
+    actor_user_id = Column(String, ForeignKey('users.id'), nullable=True, index=True)
+    description = Column(Text, nullable=True)
+    changes = Column(Text, nullable=True)   # JSON string
+    metadata_json = Column(Text, nullable=True)  # JSON string
+    request_id = Column(String(100), nullable=True, index=True)
+
+    # Datas
+    created_at = Column(DateTime, default=func.now(), nullable=False)
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)

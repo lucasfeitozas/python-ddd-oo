@@ -13,6 +13,8 @@ from ...domain.entities.user import User
 from ...infrastructure.database.connection import get_db
 from ...infrastructure.repositories.sqlalchemy_user_repository import SQLAlchemyUserRepository
 from ...domain.services.user_service import UserDomainService
+from ...domain.services.event_log_service import EventLogDomainService
+from ...infrastructure.repositories.sqlalchemy_event_log_repository import SQLAlchemyEventLogRepository
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -21,7 +23,9 @@ def get_user_use_cases(db: Session = Depends(get_db)) -> UserUseCases:
     """Factory para os use cases de usuário"""
     user_repository = SQLAlchemyUserRepository(db)
     user_service = UserDomainService(user_repository)
-    return UserUseCases(user_repository, user_service)
+    eventlog_repository = SQLAlchemyEventLogRepository(db)
+    eventlog_service = EventLogDomainService(eventlog_repository)
+    return UserUseCases(user_repository, user_service, eventlog_service)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)

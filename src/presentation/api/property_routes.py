@@ -11,6 +11,8 @@ from ...domain.entities.user import User
 from ...domain.entities.property import PropertyType, PropertyStatus
 from ...infrastructure.database.connection import get_db
 from ...infrastructure.repositories.sqlalchemy_property_repository import SQLAlchemyPropertyRepository
+from ...domain.services.event_log_service import EventLogDomainService
+from ...infrastructure.repositories.sqlalchemy_event_log_repository import SQLAlchemyEventLogRepository
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 
@@ -18,7 +20,9 @@ router = APIRouter(prefix="/properties", tags=["properties"])
 def get_property_use_cases(db: Session = Depends(get_db)) -> PropertyUseCases:
     """Factory para os use cases de imóveis"""
     property_repository = SQLAlchemyPropertyRepository(db)
-    return PropertyUseCases(property_repository)
+    eventlog_repository = SQLAlchemyEventLogRepository(db)
+    eventlog_service = EventLogDomainService(eventlog_repository)
+    return PropertyUseCases(property_repository, eventlog_service)
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED, response_model=PropertyResponseDTO)

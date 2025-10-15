@@ -17,7 +17,10 @@ class SQLAlchemyRentalRepository(RentalRepository):
     
     async def save(self, rental: Rental) -> Rental:
         """Salva um aluguel no banco de dados"""
-        existing = self.db.query(RentalModel).filter(RentalModel.id == rental.id).first()
+        existing = None
+        # Em entidades dataclass, id pode não existir na criação
+        if hasattr(rental, 'id') and getattr(rental, 'id'):
+            existing = self.db.query(RentalModel).filter(RentalModel.id == rental.id).first()
         
         if existing:
             # Atualiza aluguel existente
@@ -63,11 +66,39 @@ class SQLAlchemyRentalRepository(RentalRepository):
         """Busca aluguéis ativos"""
         rental_models = self.db.query(RentalModel).filter(RentalModel.status == RentalStatus.ACTIVE.value).all()
         return [self._model_to_entity(model) for model in rental_models]
-    
+
     async def find_by_status(self, status: RentalStatus) -> List[Rental]:
         """Busca aluguéis por status"""
         rental_models = self.db.query(RentalModel).filter(RentalModel.status == status.value).all()
         return [self._model_to_entity(model) for model in rental_models]
+
+    async def find_active_rental_for_property(self, property_id: str) -> Optional[Rental]:
+        """Busca o aluguel ativo de um imóvel específico"""
+        rental_model = (
+            self.db.query(RentalModel)
+            .filter(
+                and_(
+                    RentalModel.property_id == property_id,
+                    RentalModel.status == RentalStatus.ACTIVE.value,
+                )
+            )
+            .first()
+        )
+        return self._model_to_entity(rental_model) if rental_model else None
+
+    async def exists_active_rental_for_property(self, property_id: str) -> bool:
+        """Verifica se existe um aluguel ativo para o imóvel"""
+        rental_model = (
+            self.db.query(RentalModel)
+            .filter(
+                and_(
+                    RentalModel.property_id == property_id,
+                    RentalModel.status == RentalStatus.ACTIVE.value,
+                )
+            )
+            .first()
+        )
+        return rental_model is not None
     
     async def find_expired_rentals(self) -> List[Rental]:
         """Busca aluguéis que expiraram"""
@@ -92,6 +123,37 @@ class SQLAlchemyRentalRepository(RentalRepository):
                 RentalModel.end_date >= date.today()
             )
         ).all()
+        return [self._model_to_entity(model) for model in rental_models]
+
+    async def find_active_rentals_for_tenant(self, tenant_id: str) -> List[Rental]:
+        """Busca todos os aluguéis ativos de um inquilino"""
+        rental_models = (
+            self.db.query(RentalModel)
+            .filter(
+                and_(
+                    RentalModel.tenant_id == tenant_id,
+                    RentalModel.status == RentalStatus.ACTIVE.value,
+                )
+            )
+            .all()
+        )
+        return [self._model_to_entity(model) for model in rental_models]
+
+    async def find_expiring_rentals(self, days_ahead: int = 30) -> List[Rental]:
+        """Busca aluguéis que vão expirar nos próximos N dias"""
+        from datetime import timedelta
+        future_date = date.today() + timedelta(days=days_ahead)
+        rental_models = (
+            self.db.query(RentalModel)
+            .filter(
+                and_(
+                    RentalModel.status == RentalStatus.ACTIVE.value,
+                    RentalModel.end_date <= future_date,
+                    RentalModel.end_date >= date.today(),
+                )
+            )
+            .all()
+        )
         return [self._model_to_entity(model) for model in rental_models]
     
     async def check_property_availability(self, property_id: str, start_date: date, end_date: date, exclude_rental_id: Optional[str] = None) -> bool:
@@ -130,37 +192,39 @@ class SQLAlchemyRentalRepository(RentalRepository):
             self.db.commit()
             return True
         return False
+
+    async def update(self, rental: Rental) -> Rental:
+        """Atualiza um aluguel existente (proxy para save)"""
+        return await self.save(rental)
     
     def _entity_to_model(self, rental: Rental) -> RentalModel:
         """Converte entidade Rental para modelo SQLAlchemy"""
         return RentalModel(
-            id=rental.id,
+            # Deixe o banco gerar o id via default
             property_id=rental.property_id,
             tenant_id=rental.tenant_id,
             landlord_id=rental.landlord_id,
             start_date=rental.start_date,
             end_date=rental.end_date,
-            monthly_rent_amount=rental.monthly_rent.value,
+            monthly_rent_amount=rental.monthly_rent.amount,
             monthly_rent_currency=rental.monthly_rent.currency,
-            deposit_amount=rental.deposit_amount.value,
+            deposit_amount=rental.deposit_amount.amount,
             deposit_currency=rental.deposit_amount.currency,
             status=rental.status.value,
             contract_signed_at=rental.contract_signed_at,
             cancelled_at=rental.cancelled_at,
             cancellation_reason=rental.cancellation_reason,
-            created_at=rental.created_at,
-            updated_at=rental.updated_at
         )
     
     def _model_to_entity(self, model: RentalModel) -> Rental:
         """Converte modelo SQLAlchemy para entidade Rental"""
         monthly_rent = Money(
-            value=model.monthly_rent_amount,
+            amount=(model.monthly_rent_amount / 100),
             currency=model.monthly_rent_currency
         )
         
         deposit_amount = Money(
-            value=model.deposit_amount,
+            amount=(model.deposit_amount / 100),
             currency=model.deposit_currency
         )
         
@@ -193,12 +257,12 @@ class SQLAlchemyRentalRepository(RentalRepository):
         model.landlord_id = rental.landlord_id
         model.start_date = rental.start_date
         model.end_date = rental.end_date
-        model.monthly_rent_amount = rental.monthly_rent.value
+        model.monthly_rent_amount = rental.monthly_rent.amount
         model.monthly_rent_currency = rental.monthly_rent.currency
-        model.deposit_amount = rental.deposit_amount.value
+        model.deposit_amount = rental.deposit_amount.amount
         model.deposit_currency = rental.deposit_amount.currency
         model.status = rental.status.value
         model.contract_signed_at = rental.contract_signed_at
         model.cancelled_at = rental.cancelled_at
         model.cancellation_reason = rental.cancellation_reason
-        model.updated_at = rental.updated_at
+        # updated_at é gerenciado pelo banco via onupdate

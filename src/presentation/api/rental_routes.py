@@ -13,6 +13,8 @@ from ...domain.entities.rental import RentalStatus
 from ...infrastructure.database.connection import get_db
 from ...infrastructure.repositories.sqlalchemy_rental_repository import SQLAlchemyRentalRepository
 from ...infrastructure.repositories.sqlalchemy_property_repository import SQLAlchemyPropertyRepository
+from ...domain.services.event_log_service import EventLogDomainService
+from ...infrastructure.repositories.sqlalchemy_event_log_repository import SQLAlchemyEventLogRepository
 
 router = APIRouter(prefix="/rentals", tags=["rentals"])
 
@@ -21,7 +23,9 @@ def get_rental_use_cases(db: Session = Depends(get_db)) -> RentalUseCases:
     """Factory para os use cases de aluguéis"""
     rental_repository = SQLAlchemyRentalRepository(db)
     property_repository = SQLAlchemyPropertyRepository(db)
-    return RentalUseCases(rental_repository, property_repository)
+    eventlog_repository = SQLAlchemyEventLogRepository(db)
+    eventlog_service = EventLogDomainService(eventlog_repository)
+    return RentalUseCases(rental_repository, property_repository, eventlog_service)
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED, response_model=RentalResponseDTO)

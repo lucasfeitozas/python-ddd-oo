@@ -119,7 +119,7 @@ class TestUserUseCases:
         duplicate_dto = CreateUserDTO(
             name="Maria Silva",
             email="joao@example.com",  # Email duplicado
-            cpf="98765432109",
+            cpf="98765432100",
             phone="11888777666",
             street="Outra Rua",
             number="456",
@@ -303,7 +303,7 @@ class TestUserUseCases:
         await user_use_cases.create_user(create_user_dto)
         
         create_user_dto.email = "maria@example.com"
-        create_user_dto.cpf = "98765432109"
+        create_user_dto.cpf = "98765432100"
         create_user_dto.name = "Maria Silva"
         await user_use_cases.create_user(create_user_dto)
         

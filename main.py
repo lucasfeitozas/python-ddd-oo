@@ -9,6 +9,7 @@ from src.infrastructure.repositories.sqlalchemy_rental_repository import SQLAlch
 from src.presentation.api.user_routes import router as user_router
 from src.presentation.api.property_routes import router as property_router
 from src.presentation.api.rental_routes import router as rental_router
+from src.presentation.api.eventlog_routes import router as eventlog_router
 
 # Cria as tabelas (comentado para usar script manual)
 # Base.metadata.create_all(bind=engine)
@@ -42,6 +43,7 @@ def get_rental_repository(db: Session = Depends(get_db)) -> SQLAlchemyRentalRepo
 app.include_router(user_router)
 app.include_router(property_router)
 app.include_router(rental_router)
+app.include_router(eventlog_router)
 
 @app.get("/")
 async def root():

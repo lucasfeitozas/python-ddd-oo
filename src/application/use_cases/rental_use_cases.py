@@ -8,14 +8,17 @@ from ...application.dto.rental_dto import (
     CreateRentalDTO, UpdateRentalDTO, RentalResponseDTO
 )
 from ...domain.value_objects.common import Money
+from ...domain.services.event_log_service import EventLogDomainService
+from ...domain.entities.event_log import EventAction
 
 
 class RentalUseCases:
     """Casos de uso para aluguéis"""
     
-    def __init__(self, rental_repository: RentalRepository, property_repository: PropertyRepository):
+    def __init__(self, rental_repository: RentalRepository, property_repository: PropertyRepository, event_log: Optional[EventLogDomainService] = None):
         self.rental_repository = rental_repository
         self.property_repository = property_repository
+        self.event_log = event_log
     
     async def create_rental(self, rental_data: CreateRentalDTO, landlord_id: str) -> RentalResponseDTO:
         """Cria um novo aluguel"""
@@ -41,13 +44,14 @@ class RentalUseCases:
             raise ValueError("Imóvel já está alugado no período informado")
         
         # Cria objetos de valor
+        # DTO fornece valores em centavos; Money espera unidades.
         monthly_rent = Money(
-            value=rental_data.monthly_rent_amount,
+            amount=rental_data.monthly_rent_amount / 100,
             currency=rental_data.monthly_rent_currency or "BRL"
         )
         
         deposit_amount = Money(
-            value=rental_data.deposit_amount,
+            amount=rental_data.deposit_amount / 100,
             currency=rental_data.deposit_currency or "BRL"
         )
         
@@ -66,6 +70,22 @@ class RentalUseCases:
         # Salva no repositório
         saved_rental = await self.rental_repository.save(rental)
         
+        # Log de evento
+        if self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.CREATE,
+                entity_type="rental",
+                entity_id=saved_rental.id,
+                actor_user_id=landlord_id,
+                description="Rental created",
+                changes=None,
+                metadata={
+                    "property_id": saved_rental.property_id,
+                    "tenant_id": saved_rental.tenant_id,
+                },
+            )
+        
         return self._entity_to_dto(saved_rental)
     
     async def update_rental(self, rental_id: str, rental_data: UpdateRentalDTO, user_id: str) -> Optional[RentalResponseDTO]:
@@ -79,10 +99,12 @@ class RentalUseCases:
             raise ValueError("Você só pode atualizar seus próprios aluguéis")
         
         # Atualiza apenas os campos fornecidos
+        changes = {}
         if rental_data.end_date is not None:
             if rental_data.end_date <= rental.start_date:
                 raise ValueError("Data de fim deve ser posterior à data de início")
             rental.end_date = rental_data.end_date
+            changes["end_date"] = rental_data.end_date.isoformat()
         
         if rental_data.monthly_rent_amount is not None and rental.landlord_id == user_id:
             # Apenas o proprietário pode alterar o valor
@@ -90,10 +112,26 @@ class RentalUseCases:
                 value=rental_data.monthly_rent_amount,
                 currency=rental_data.monthly_rent_currency or rental.monthly_rent.currency
             )
+            changes["monthly_rent_amount"] = rental_data.monthly_rent_amount
+            if rental_data.monthly_rent_currency is not None:
+                changes["monthly_rent_currency"] = rental_data.monthly_rent_currency
         
         rental.updated_at = datetime.utcnow()
         
         updated_rental = await self.rental_repository.save(rental)
+        
+        # Log de evento
+        if self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.UPDATE,
+                entity_type="rental",
+                entity_id=rental.id,
+                actor_user_id=user_id,
+                description="Rental updated",
+                changes=changes or None,
+                metadata=None,
+            )
         return self._entity_to_dto(updated_rental)
     
     async def get_rental_by_id(self, rental_id: str) -> Optional[RentalResponseDTO]:
@@ -149,6 +187,19 @@ class RentalUseCases:
                 await self.property_repository.save(property)
             
             updated_rental = await self.rental_repository.save(rental)
+            
+            # Log de evento
+            if self.event_log:
+                await self.event_log.log_event(
+                    source="api",
+                    action=EventAction.ACTIVATE,
+                    entity_type="rental",
+                    entity_id=rental.id,
+                    actor_user_id=user_id,
+                    description="Rental contract signed",
+                    changes={"status": RentalStatus.ACTIVE.name},
+                    metadata=None,
+                )
             return self._entity_to_dto(updated_rental)
         except ValueError as e:
             raise e
@@ -173,6 +224,19 @@ class RentalUseCases:
                 await self.property_repository.save(property)
             
             updated_rental = await self.rental_repository.save(rental)
+            
+            # Log de evento
+            if self.event_log:
+                await self.event_log.log_event(
+                    source="api",
+                    action=EventAction.DEACTIVATE,
+                    entity_type="rental",
+                    entity_id=rental.id,
+                    actor_user_id=user_id,
+                    description="Rental cancelled",
+                    changes={"status": RentalStatus.CANCELLED.name},
+                    metadata={"reason": reason},
+                )
             return self._entity_to_dto(updated_rental)
         except ValueError as e:
             raise e
@@ -197,6 +261,19 @@ class RentalUseCases:
                 await self.property_repository.save(property)
             
             updated_rental = await self.rental_repository.save(rental)
+            
+            # Log de evento
+            if self.event_log:
+                await self.event_log.log_event(
+                    source="api",
+                    action=EventAction.DEACTIVATE,
+                    entity_type="rental",
+                    entity_id=rental.id,
+                    actor_user_id=user_id,
+                    description="Rental completed",
+                    changes={"status": RentalStatus.COMPLETED.name},
+                    metadata=None,
+                )
             return self._entity_to_dto(updated_rental)
         except ValueError as e:
             raise e
@@ -225,6 +302,19 @@ class RentalUseCases:
         try:
             rental.extend_rental(new_end_date)
             updated_rental = await self.rental_repository.save(rental)
+            
+            # Log de evento
+            if self.event_log:
+                await self.event_log.log_event(
+                    source="api",
+                    action=EventAction.UPDATE,
+                    entity_type="rental",
+                    entity_id=rental.id,
+                    actor_user_id=user_id,
+                    description="Rental extended",
+                    changes={"end_date": new_end_date.isoformat()},
+                    metadata=None,
+                )
             return self._entity_to_dto(updated_rental)
         except ValueError as e:
             raise e
@@ -263,7 +353,19 @@ class RentalUseCases:
         if rental.status not in [RentalStatus.PENDING, RentalStatus.CANCELLED]:
             raise ValueError("Só é possível remover aluguéis pendentes ou cancelados")
         
-        return await self.rental_repository.delete(rental_id)
+        success = await self.rental_repository.delete(rental_id)
+        if success and self.event_log:
+            await self.event_log.log_event(
+                source="api",
+                action=EventAction.DELETE,
+                entity_type="rental",
+                entity_id=rental_id,
+                actor_user_id=user_id,
+                description="Rental deleted",
+                changes=None,
+                metadata={"property_id": rental.property_id},
+            )
+        return success
     
     def _entity_to_dto(self, rental: Rental) -> RentalResponseDTO:
         """Converte entidade Rental para DTO de resposta"""

@@ -111,6 +111,10 @@ class Money:
     
     def __str__(self) -> str:
         return f"{self.currency} {self.value:.2f}"
+
+    def formatted(self) -> str:
+        """Retorna representação formatada, útil para DTOs/respostas"""
+        return f"{self.currency} {self.value:.2f}"
     
     def __add__(self, other: 'Money') -> 'Money':
         if self.currency != other.currency:

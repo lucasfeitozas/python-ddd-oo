@@ -30,7 +30,6 @@ class Rental(BaseEntity):
     cancellation_reason: Optional[str] = None
     
     def __post_init__(self):
-        super().__post_init__()
         if not self.property_id:
             raise ValueError("ID do imóvel não pode ser vazio")
         
